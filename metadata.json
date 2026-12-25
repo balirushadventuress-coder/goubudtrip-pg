@@ -1,0 +1,8 @@
+{
+  "name": "Bali ubud",
+  "description": "Website travel agency resmi Nurrbalitravel untuk menjelajahi keindahan Pulau Bali sejak tahun 2012.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
