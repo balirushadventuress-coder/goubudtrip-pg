@@ -4,6 +4,13 @@ interface AssetsBinding {
 
 export interface Env {
   ASSETS: AssetsBinding;
+  ADMIN_EMAIL?: string;
+  MIDTRANS_CLIENT_KEY?: string;
+  MIDTRANS_IS_PRODUCTION?: string;
+  MIDTRANS_MERCHANT_ID?: string;
+  MIDTRANS_SERVER_KEY?: string;
+  RESEND_API_KEY?: string;
+  RESEND_FROM?: string;
   [key: string]: unknown;
 }
 
