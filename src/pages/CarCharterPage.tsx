@@ -1,6 +1,6 @@
 import React from 'react';
 import { PageHeaderBanner } from '../components/PageHeaderBanner';
-import { CARS } from '../data/cars';
+import { useCatalog } from '../context/CatalogContext';
 import { COMPANY_INFO } from '../data/packages';
 import { Language, TourPackage } from '../types';
 import { Car } from 'lucide-react';
@@ -13,6 +13,7 @@ interface CarCharterPageProps {
 
 export const CarCharterPage: React.FC<CarCharterPageProps> = ({ currentLanguage, packages }) => {
   const isId = currentLanguage === 'id';
+  const { vehicles } = useCatalog();
 
   return (
     <div className="w-full">
@@ -27,7 +28,7 @@ export const CarCharterPage: React.FC<CarCharterPageProps> = ({ currentLanguage,
       />
       <section className="py-14 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-[1560px] mx-auto">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {CARS.map((car) => (
+            {vehicles.map((car) => (
                 <div key={car.id} className="bg-white p-6 rounded-3xl border border-neutral-200 shadow-sm text-center flex flex-col justify-between">
                     <div>
                       <div className="w-full h-56 flex items-center justify-center mb-4 overflow-hidden">

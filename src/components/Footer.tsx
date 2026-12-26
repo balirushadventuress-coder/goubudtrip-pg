@@ -182,7 +182,13 @@ export const Footer: React.FC<FooterProps> = ({
 
       {/* Bottom copyright */}
       <div className="max-w-7xl mx-auto pt-6 border-t border-neutral-800 flex flex-col sm:flex-row items-center justify-between text-xs text-neutral-500 gap-3">
-        <p>© 2026 GedeBaliTrip. All rights reserved.</p>
+        <div className="flex items-center gap-3">
+          <p>© 2026 GedeBaliTrip. All rights reserved.</p>
+          <span aria-hidden="true">·</span>
+          <Link to="/admin" className="hover:text-amber-400 transition-colors">
+            Admin
+          </Link>
+        </div>
         <p className="flex items-center gap-1">
           <span>{isId ? 'Dibuat dengan cinta untuk pariwisata Bali' : 'Crafted with passion for Bali tourism'}</span>
           <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500 inline" />

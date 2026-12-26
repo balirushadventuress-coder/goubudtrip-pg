@@ -2,6 +2,8 @@ export interface CarType {
   id: string;
   name: string;
   imageUrl: string;
+  capacity?: number;
+  priceUsdPerDay?: number;
 }
 
 export const CARS: CarType[] = [

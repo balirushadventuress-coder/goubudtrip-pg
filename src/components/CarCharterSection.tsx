@@ -1,5 +1,5 @@
 import React from 'react';
-import { CARS } from '../data/cars';
+import { useCatalog } from '../context/CatalogContext';
 import { COMPANY_INFO } from '../data/packages';
 import { Language } from '../types';
 import { Car } from 'lucide-react';
@@ -11,9 +11,10 @@ interface CarCharterSectionProps {
 
 export const CarCharterSection: React.FC<CarCharterSectionProps> = ({ currentLanguage }) => {
   const isId = currentLanguage === 'id';
+  const { vehicles } = useCatalog();
 
   // Take only the first 4 cars as requested
-  const displayedCars = CARS.slice(0, 4);
+  const displayedCars = vehicles.slice(0, 4);
 
   return (
     <section className="py-14 sm:py-20 px-4 sm:px-6 lg:px-8 max-w-[1560px] mx-auto">

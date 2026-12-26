@@ -1,0 +1,37 @@
+name = "goubudtrip-pg"
+main = "worker/index.ts"
+compatibility_date = "2026-12-17"
+
+[build]
+command = "bun run build"
+
+[observability]
+enabled = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# Non-secret runtime variables.
+# Set private secrets via Cloudflare Dashboard (Runtime variables and secrets -> Secret):
+#   wrangler secret put MIDTRANS_SERVER_KEY
+#   wrangler secret put RESEND_API_KEY
+#   wrangler secret put ADMIN_PASSWORD (optional: locks /admin first-run setup permanently)
+[vars]
+ADMIN_EMAIL = "nusawebworks@gmail.com"
+MIDTRANS_CLIENT_KEY = "Mid-client-56i9Ujyes53KZROL"
+MIDTRANS_IS_PRODUCTION = "false"
+MIDTRANS_MERCHANT_ID = "M008576941"
+RESEND_FROM = "Goubudtrip <booking@goubudtrip.biz.id>"
+
+# Cloudflare D1 Database Binding
+# 1. Create database: wrangler d1 create ubud-booking-db
+# 2. Replace YOUR_D1_DATABASE_ID below with the generated database_id
+# 3. Apply migration: wrangler d1 migrations apply ubud-booking-db --remote
+[[d1_databases]]
+binding = "BOOKING_DB"
+database_name = "ubud-booking-db"
+database_id = "3c263ec4-08f3-49cc-9f5a-1e87f77e972a"
+migrations_dir = "migrations"
