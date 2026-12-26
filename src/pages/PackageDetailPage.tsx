@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { PageHeaderBanner } from '../components/PageHeaderBanner';
 import { BookingCalendarModal } from '../components/BookingCalendarModal';
 import { TourPackage, Language } from '../types';
@@ -31,11 +31,43 @@ export const PackageDetailPage: React.FC<PackageDetailPageProps> = ({
   packages,
 }) => {
   const { id } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isId = currentLanguage === 'id';
 
   // Find package by ID, or fallback to first package
   const pkg = packages.find((p) => p.id === id) || packages[0];
   const [isCalendarModalOpen, setIsCalendarModalOpen] = useState(false);
+  const [paymentBanner, setPaymentBanner] = useState<{
+    orderId: string;
+    status: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const orderId = searchParams.get('order_id');
+    if (!orderId) return;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await fetch('/api/bookings/verify-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderId }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { paymentStatus?: string };
+        if (active && res.ok) {
+          setPaymentBanner({
+            orderId,
+            status: data.paymentStatus || 'pending',
+          });
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [searchParams]);
 
   if (!pkg) {
     return (
@@ -67,6 +99,28 @@ export const PackageDetailPage: React.FC<PackageDetailPageProps> = ({
 
       {/* Main Content Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-12">
+        {paymentBanner && (
+          <div className="mb-5 p-4 rounded-2xl border border-emerald-200 bg-emerald-50 flex items-center justify-between gap-3 text-xs sm:text-sm text-emerald-900">
+            <div>
+              <strong>{isId ? 'Status Pembayaran' : 'Payment Status'}:</strong>{' '}
+              <span className="font-mono">{paymentBanner.orderId}</span> —{' '}
+              <span className="uppercase font-bold">{paymentBanner.status}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentBanner(null);
+                const next = new URLSearchParams(searchParams);
+                next.delete('order_id');
+                setSearchParams(next, { replace: true });
+              }}
+              className="p-1 text-emerald-800 hover:bg-emerald-100 rounded-lg cursor-pointer"
+              aria-label="Close"
+            >
+              <XIcon className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {/* Breadcrumb Back Button */}
         <div className="mb-5 sm:mb-6">
           <Link

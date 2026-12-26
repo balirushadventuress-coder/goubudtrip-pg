@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { TourPackage, Language } from '../types';
 import { COMPANY_INFO } from '../data/packages';
 import { useCatalog } from '../context/CatalogContext';
+import { sanitizeExternalUrl } from '../shared/siteConfig';
 import { getOptimizedCloudinaryUrl } from '../utils/cloudinary';
 import {
   Calendar as CalendarIcon,
@@ -143,9 +144,34 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
     return Math.max(1, Math.ceil(guestCount / 5));
   }, [guestCount]);
 
+  const addonsTotalUsd = useMemo(() => {
+    let sum = 0;
+    for (const id of selectedAddonIds) {
+      const addon = addons.find((a) => a.id === id);
+      if (!addon) continue;
+      const qty =
+        addon.pricingUnit === 'per_guest'
+          ? guestCount
+          : addon.pricingUnit === 'per_car'
+            ? carsNeeded
+            : 1;
+      sum += addon.priceUsd * qty;
+    }
+    return Math.round(sum * 100) / 100;
+  }, [addons, selectedAddonIds, guestCount, carsNeeded]);
+
   const totalUsdPrice = useMemo(() => {
-    return pkg.price * carsNeeded;
-  }, [pkg.price, carsNeeded]);
+    return Math.round((pkg.price * carsNeeded + addonsTotalUsd) * 100) / 100;
+  }, [pkg.price, carsNeeded, addonsTotalUsd]);
+
+  const totalIdrEstimate = useMemo(() => {
+    return Math.round(totalUsdPrice * settings.usdToIdrRate);
+  }, [totalUsdPrice, settings.usdToIdrRate]);
+
+  const amountDueIdrEstimate = useMemo(() => {
+    if (paymentType === 'full') return totalIdrEstimate;
+    return Math.max(1000, Math.round((totalIdrEstimate * settings.defaultDpPercentage) / 100));
+  }, [paymentType, totalIdrEstimate, settings.defaultDpPercentage]);
 
   // Formatted Date String
   const formattedStartingDate = useMemo(() => {
@@ -281,49 +307,86 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
       }
 
       if (data.midtransEnabled && data.snapToken && data.snapJsUrl && data.clientKey) {
-        await loadSnapScript(data.snapJsUrl, data.clientKey);
-        const w = window as unknown as {
-          snap?: { pay: (token: string, callbacks: Record<string, () => void>) => void };
-        };
-        if (w.snap) {
-          const orderId = data.orderId;
-          w.snap.pay(data.snapToken, {
-            onSuccess: () => {
-              void fetch('/api/bookings/verify-status', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ orderId }),
-              });
-              setBookingFeedback(
-                isId
-                  ? `Pembayaran berhasil untuk order ${orderId}.`
-                  : `Payment successful for order ${orderId}.`
-              );
-            },
-            onPending: () => {
-              setBookingFeedback(
-                isId
-                  ? `Order ${orderId} dibuat. Menunggu penyelesaian pembayaran.`
-                  : `Order ${orderId} created. Awaiting payment.`
-              );
-            },
-            onError: () => {
-              setErrorMessage(
-                isId ? 'Terjadi kendala saat pembayaran Midtrans.' : 'Payment error occurred.'
-              );
-            },
-          });
+        const orderId = data.orderId;
+        const safeRedirect = sanitizeExternalUrl((data as { redirectUrl?: string | null }).redirectUrl);
+        try {
+          await loadSnapScript(data.snapJsUrl, data.clientKey);
+          const w = window as unknown as {
+            snap?: { pay: (token: string, callbacks: Record<string, () => void>) => void };
+          };
+          if (w.snap) {
+            w.snap.pay(data.snapToken, {
+              onSuccess: () => {
+                void (async () => {
+                  try {
+                    const verifyRes = await fetch('/api/bookings/verify-status', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ orderId }),
+                    });
+                    const vData = (await verifyRes.json().catch(() => ({}))) as { paymentStatus?: string };
+                    setBookingFeedback(
+                      isId
+                        ? `Pembayaran ${orderId} terverifikasi (status: ${vData.paymentStatus || 'paid'}).`
+                        : `Payment ${orderId} verified (status: ${vData.paymentStatus || 'paid'}).`
+                    );
+                  } catch {
+                    setBookingFeedback(
+                      isId
+                        ? `Pembayaran berhasil dikirim untuk order ${orderId}.`
+                        : `Payment submitted for order ${orderId}.`
+                    );
+                  }
+                })();
+              },
+              onPending: () => {
+                setBookingFeedback(
+                  isId
+                    ? `Order ${orderId} dibuat. Menunggu penyelesaian pembayaran.`
+                    : `Order ${orderId} created. Awaiting payment.`
+                );
+              },
+              onError: () => {
+                setErrorMessage(
+                  isId ? 'Terjadi kendala saat pembayaran Midtrans.' : 'Payment error occurred.'
+                );
+              },
+            });
+            return;
+          }
+        } catch (snapErr) {
+          if (safeRedirect) {
+            window.location.assign(safeRedirect);
+            return;
+          }
+          setErrorMessage(
+            snapErr instanceof Error
+              ? snapErr.message
+              : isId
+                ? 'Gagal memuat popup Midtrans Snap.'
+                : 'Failed to load Midtrans Snap popup.'
+          );
+          return;
+        }
+        if (safeRedirect) {
+          window.location.assign(safeRedirect);
           return;
         }
       }
 
       setBookingFeedback(
         isId
-          ? `Order ${data.orderId} tersimpan. Tim kami akan segera menghubungi Anda atau klik Konfirmasi ke WhatsApp.`
-          : `Order ${data.orderId} saved. Our team will reach out shortly, or click Confirm via WhatsApp.`
+          ? `Order ${data.orderId} tersimpan. Tim kami akan segera menghubungi Anda atau klik WhatsApp.`
+          : `Order ${data.orderId} saved. Our team will reach out shortly, or click WhatsApp.`
       );
-    } catch {
-      setErrorMessage(isId ? 'Tidak dapat terhubung ke server booking.' : 'Could not reach booking server.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error && err.message
+          ? err.message
+          : isId
+            ? 'Tidak dapat terhubung ke server booking.'
+            : 'Could not reach booking server.'
+      );
     } finally {
       setIsSubmittingOnline(false);
     }
@@ -395,16 +458,6 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
 
           {/* Scrollable Form Content (Large & Spacious) */}
           <div className="flex-1 overflow-y-auto min-h-0 p-4 sm:p-6 space-y-4">
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
-                {errorMessage}
-              </div>
-            )}
-            {bookingFeedback && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
-                {bookingFeedback}
-              </div>
-            )}
 
             {/* TAB 1: DATE & CALENDAR SELECTION */}
             {activeTab === 'date' && (
@@ -712,17 +765,29 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
             )}
           </div>
 
-          {/* Bottom Action Footer (Responsive with Price Summary on Mobile) */}
-          <div className="p-3.5 sm:p-5 border-t border-neutral-200 bg-neutral-50 shrink-0">
+          {/* Bottom Action Footer (Responsive with Price Summary & Visible Alerts) */}
+          <div className="p-3.5 sm:p-5 border-t border-neutral-200 bg-neutral-50 shrink-0 space-y-2.5">
+            {errorMessage && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                {errorMessage}
+              </div>
+            )}
+            {bookingFeedback && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+                {bookingFeedback}
+              </div>
+            )}
             {/* Mobile-only compact price row */}
-            <div className="flex md:hidden items-center justify-between mb-2.5 px-1 text-xs">
+            <div className="flex md:hidden items-center justify-between px-1 text-xs">
               <div className="flex items-center gap-1.5 text-neutral-600">
                 <Car className="w-4 h-4 text-emerald-600" />
                 <span>{guestCount} org ({carsNeeded} mobil AC)</span>
               </div>
               <div className="text-right">
-                <span className="text-[10px] text-neutral-400 mr-1">Total:</span>
-                <strong className="text-base text-neutral-900 font-extrabold">USD ${totalUsdPrice}</strong>
+                <strong className="text-sm text-neutral-900 font-extrabold block">USD ${totalUsdPrice}</strong>
+                <span className="text-[10px] text-neutral-500">
+                  {paymentType === 'dp' ? `DP ${settings.defaultDpPercentage}%` : 'Full'}: Rp {amountDueIdrEstimate.toLocaleString('id-ID')}
+                </span>
               </div>
             </div>
 
@@ -825,11 +890,15 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
             <div className="text-2xl font-extrabold text-amber-400">
               USD ${totalUsdPrice}
             </div>
+            <p className="text-[11px] text-neutral-300 mt-0.5 tabular-nums">
+              {isId ? 'Estimasi tagihan' : 'Due now'} ({paymentType === 'dp' ? `DP ${settings.defaultDpPercentage}%` : '100%'}):{' '}
+              <strong className="text-white">Rp {amountDueIdrEstimate.toLocaleString('id-ID')}</strong>
+            </p>
             <p className="text-[10px] text-neutral-400 mt-0.5">
-              {isId ? `(${carsNeeded} mobil s.d 10 jam)` : `(${carsNeeded} car up to 10 hrs)`}
+              {isId ? `(${carsNeeded} mobil s.d 10 jam · Rp ${totalIdrEstimate.toLocaleString('id-ID')})` : `(${carsNeeded} car up to 10 hrs · Rp ${totalIdrEstimate.toLocaleString('id-ID')})`}
             </p>
 
-            {/* Desktop Sidebar Action Button */}
+            {/* Desktop Sidebar Action Buttons */}
             {activeTab === 'date' ? (
               <button
                 type="button"
@@ -839,14 +908,25 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
                 <span>{isId ? 'Lanjut ke Data ⟶' : 'Continue ⟶'}</span>
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={handleFinalSubmit}
-                className="w-full mt-3.5 bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
-              >
-                <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>{isId ? 'Konfirmasi ke WhatsApp' : 'Confirm via WhatsApp'}</span>
-              </button>
+              <div className="mt-3.5 space-y-2">
+                <button
+                  type="button"
+                  disabled={isSubmittingOnline}
+                  onClick={() => void handleOnlineBookingSubmit()}
+                  className="w-full bg-sky-700 hover:bg-sky-600 active:scale-98 text-white font-bold py-3 px-4 rounded-xl text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-60"
+                >
+                  <CreditCard className="w-4 h-4 shrink-0" />
+                  <span>{isSubmittingOnline ? '...' : isId ? 'Bayar Online (Midtrans)' : 'Pay Online (Midtrans)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleFinalSubmit}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 active:scale-98 text-white font-bold py-2.5 px-4 rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>{isId ? 'Konfirmasi ke WhatsApp' : 'Confirm via WhatsApp'}</span>
+                </button>
+              </div>
             )}
           </div>
         </div>

@@ -399,7 +399,7 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       );
     }
 
-    if (method === 'POST' && path === '/api/bookings/midtrans-webhook') {
+    if (method === 'POST' && (path === '/api/bookings/midtrans-webhook' || path === '/api/payment/webhook')) {
       const serverKey = String(env.MIDTRANS_SERVER_KEY || '').trim();
       if (!serverKey) {
         return jsonResponse(request, { error: 'Midtrans belum dikonfigurasi.' }, 503);
@@ -407,6 +407,15 @@ export async function handleApiRequest(request: Request, env: RuntimeEnv): Promi
       const payload = await readJsonBody<MidtransStatusPayload>(request);
       if (!payload || !payload.order_id) {
         return jsonResponse(request, { error: 'Webhook payload tidak valid.' }, 400);
+      }
+
+      // Safely acknowledge Midtrans Dashboard "Test notification URL" pings without mutating DB state
+      if (String(payload.order_id).startsWith('payment_notif_test_')) {
+        return jsonResponse(request, {
+          ok: true,
+          test: true,
+          message: 'Webhook Midtrans aktif dan siap menerima notifikasi transaksi.',
+        });
       }
 
       const validSig = await verifyMidtransSignature(payload, serverKey);
