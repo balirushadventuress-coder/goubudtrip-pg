@@ -22,7 +22,30 @@ import {
   MapPin,
   FileText,
   Car,
+  Copy,
+  Check,
+  RefreshCw,
 } from 'lucide-react';
+
+interface CompletedBookingReceipt {
+  orderId: string;
+  paymentStatus: string;
+  itemTitle: string;
+  tourDate: string;
+  guestName: string;
+  guestEmail: string;
+  guestWhatsapp: string;
+  guestCount: number;
+  carsCount: number;
+  pickupLocation: string;
+  addons: { name: string; quantity: number; subtotalUsd: number }[];
+  totalUsd: number;
+  totalIdr: number;
+  paymentType: 'dp' | 'full';
+  dpPercentage: number;
+  amountDueIdr: number;
+  remainingBalanceIdr: number;
+}
 
 interface BookingCalendarModalProps {
   isOpen: boolean;
@@ -68,6 +91,9 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
   const [isSubmittingOnline, setIsSubmittingOnline] = useState<boolean>(false);
   const [bookingFeedback, setBookingFeedback] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
+  const [completedBooking, setCompletedBooking] = useState<CompletedBookingReceipt | null>(null);
+  const [copiedOrderId, setCopiedOrderId] = useState<boolean>(false);
+  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
 
   // Month Names
   const monthNamesId = [
@@ -295,8 +321,10 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
       });
       const data = (await res.json().catch(() => ({}))) as {
         orderId?: string;
+        booking?: CompletedBookingReceipt;
         midtransEnabled?: boolean;
         snapToken?: string | null;
+        redirectUrl?: string | null;
         snapJsUrl?: string;
         clientKey?: string;
         error?: string;
@@ -306,9 +334,29 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
         return;
       }
 
+      const baseReceipt: CompletedBookingReceipt = data.booking || {
+        orderId: data.orderId,
+        paymentStatus: 'pending',
+        itemTitle: pkg.titleEn || pkg.title,
+        tourDate: `${y}-${m}-${d}`,
+        guestName: guestName.trim(),
+        guestEmail: guestEmail.trim(),
+        guestWhatsapp: whatsappNumber.trim(),
+        guestCount,
+        carsCount: carsNeeded,
+        pickupLocation: pickupLocation.trim(),
+        addons: [],
+        totalUsd: totalUsdPrice,
+        totalIdr: totalIdrEstimate,
+        paymentType,
+        dpPercentage: paymentType === 'full' ? 100 : settings.defaultDpPercentage,
+        amountDueIdr: amountDueIdrEstimate,
+        remainingBalanceIdr: Math.max(0, totalIdrEstimate - amountDueIdrEstimate),
+      };
+
       if (data.midtransEnabled && data.snapToken && data.snapJsUrl && data.clientKey) {
         const orderId = data.orderId;
-        const safeRedirect = sanitizeExternalUrl((data as { redirectUrl?: string | null }).redirectUrl);
+        const safeRedirect = sanitizeExternalUrl(data.redirectUrl);
         try {
           await loadSnapScript(data.snapJsUrl, data.clientKey);
           const w = window as unknown as {
@@ -325,26 +373,23 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
                       body: JSON.stringify({ orderId }),
                     });
                     const vData = (await verifyRes.json().catch(() => ({}))) as { paymentStatus?: string };
-                    setBookingFeedback(
-                      isId
-                        ? `Pembayaran ${orderId} terverifikasi (status: ${vData.paymentStatus || 'paid'}).`
-                        : `Payment ${orderId} verified (status: ${vData.paymentStatus || 'paid'}).`
-                    );
+                    setCompletedBooking({
+                      ...baseReceipt,
+                      paymentStatus: vData.paymentStatus || 'paid',
+                    });
                   } catch {
-                    setBookingFeedback(
-                      isId
-                        ? `Pembayaran berhasil dikirim untuk order ${orderId}.`
-                        : `Payment submitted for order ${orderId}.`
-                    );
+                    setCompletedBooking({
+                      ...baseReceipt,
+                      paymentStatus: 'paid',
+                    });
                   }
                 })();
               },
               onPending: () => {
-                setBookingFeedback(
-                  isId
-                    ? `Order ${orderId} dibuat. Menunggu penyelesaian pembayaran.`
-                    : `Order ${orderId} created. Awaiting payment.`
-                );
+                setCompletedBooking({
+                  ...baseReceipt,
+                  paymentStatus: 'pending',
+                });
               },
               onError: () => {
                 setErrorMessage(
@@ -374,11 +419,10 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
         }
       }
 
-      setBookingFeedback(
-        isId
-          ? `Order ${data.orderId} tersimpan. Tim kami akan segera menghubungi Anda atau klik WhatsApp.`
-          : `Order ${data.orderId} saved. Our team will reach out shortly, or click WhatsApp.`
-      );
+      setCompletedBooking({
+        ...baseReceipt,
+        paymentStatus: 'pending',
+      });
     } catch (err) {
       setErrorMessage(
         err instanceof Error && err.message
@@ -390,6 +434,70 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
     } finally {
       setIsSubmittingOnline(false);
     }
+  };
+
+  const handleCopyOrderId = async () => {
+    if (!completedBooking) return;
+    try {
+      await navigator.clipboard.writeText(completedBooking.orderId);
+      setCopiedOrderId(true);
+      setTimeout(() => setCopiedOrderId(false), 2000);
+    } catch {
+      // Clipboard unavailable in restricted contexts
+    }
+  };
+
+  const handleCheckReceiptStatus = async () => {
+    if (!completedBooking) return;
+    setIsCheckingStatus(true);
+    setErrorMessage('');
+    try {
+      const res = await fetch('/api/bookings/verify-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId: completedBooking.orderId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { paymentStatus?: string; error?: string };
+      if (!res.ok) {
+        setErrorMessage(data.error || (isId ? 'Gagal memeriksa status pembayaran.' : 'Failed to check payment status.'));
+        return;
+      }
+      setCompletedBooking({
+        ...completedBooking,
+        paymentStatus: data.paymentStatus || completedBooking.paymentStatus,
+      });
+    } catch {
+      setErrorMessage(isId ? 'Gagal terhubung ke server.' : 'Could not reach server.');
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  };
+
+  const handleResetBooking = () => {
+    setCompletedBooking(null);
+    setCopiedOrderId(false);
+    setErrorMessage('');
+    setBookingFeedback('');
+    setActiveTab('date');
+  };
+
+  const handleReceiptWhatsApp = () => {
+    if (!completedBooking) return;
+    const statusLabel = completedBooking.paymentStatus.toUpperCase();
+    const waText = encodeURIComponent(
+      `*BOOKING CONFIRMATION - ${(settings.brandName || 'UBUDTRIP').toUpperCase()}*\n\n` +
+        `Order ID: ${completedBooking.orderId}\n` +
+        `Status: ${statusLabel}\n` +
+        `Package: ${completedBooking.itemTitle}\n` +
+        `Date: ${completedBooking.tourDate}\n` +
+        `Guest: ${completedBooking.guestName}\n` +
+        `Guests: ${completedBooking.guestCount} (${completedBooking.carsCount} car)\n` +
+        `Pickup: ${completedBooking.pickupLocation || '-'}\n` +
+        `Amount (${completedBooking.paymentType === 'dp' ? `DP ${completedBooking.dpPercentage}%` : 'Full'}): Rp ${Math.round(completedBooking.amountDueIdr).toLocaleString('id-ID')}\n` +
+        `Remaining: Rp ${Math.round(completedBooking.remainingBalanceIdr).toLocaleString('id-ID')}\n\n` +
+        `Halo admin, mohon konfirmasi jadwal driver untuk order saya. Terima kasih!`
+    );
+    window.open(`https://wa.me/${settings.adminWhatsapp || COMPANY_INFO.whatsapp}?text=${waText}`, '_blank');
   };
 
   if (!isOpen) return null;
@@ -405,6 +513,211 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
         className="bg-white rounded-t-3xl sm:rounded-3xl max-w-4xl w-full overflow-hidden shadow-2xl relative border border-neutral-200 flex flex-col md:flex-row h-[92vh] sm:h-[650px] sm:max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
       >
+        {completedBooking ? (
+          <div className="flex-1 flex flex-col h-full bg-white overflow-hidden min-h-0">
+            {/* Receipt Header */}
+            <div className="px-5 py-4 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/80 shrink-0">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 block">
+                  {completedBooking.paymentStatus === 'paid'
+                    ? isId
+                      ? 'Bukti Reservasi Resmi'
+                      : 'Official Booking Receipt'
+                    : isId
+                      ? 'Pesanan Tercatat'
+                      : 'Order Saved'}
+                </span>
+                <h2 className="text-base sm:text-lg font-extrabold text-neutral-900">
+                  {completedBooking.itemTitle}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-8 h-8 rounded-full bg-neutral-200/80 hover:bg-neutral-300 text-neutral-700 flex items-center justify-center transition cursor-pointer shrink-0"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Receipt Body */}
+            <div className="flex-1 overflow-y-auto p-5 sm:p-8">
+              <div className="max-w-xl mx-auto space-y-5">
+                <div className="text-center space-y-2">
+                  <div
+                    className={`w-14 h-14 rounded-2xl mx-auto flex items-center justify-center ${
+                      completedBooking.paymentStatus === 'paid'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}
+                  >
+                    {completedBooking.paymentStatus === 'paid' ? (
+                      <CheckCircle2 className="w-8 h-8" />
+                    ) : (
+                      <Clock className="w-8 h-8" />
+                    )}
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-extrabold text-neutral-900">
+                    {completedBooking.paymentStatus === 'paid'
+                      ? isId
+                        ? 'Booking Dikonfirmasi!'
+                        : 'Booking Confirmed!'
+                      : isId
+                        ? 'Menunggu Pembayaran'
+                        : 'Awaiting Payment'}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-neutral-600 max-w-md mx-auto">
+                    {completedBooking.paymentStatus === 'paid'
+                      ? isId
+                        ? completedBooking.guestEmail
+                          ? `Pembayaran Anda sudah terverifikasi. Bukti reservasi telah dikirim ke ${completedBooking.guestEmail}.`
+                          : 'Pembayaran Anda sudah terverifikasi. Simpan Order ID berikut sebagai bukti reservasi.'
+                        : completedBooking.guestEmail
+                          ? `Your payment has been verified. A confirmation receipt has been sent to ${completedBooking.guestEmail}.`
+                          : 'Your payment has been verified. Please save your Order ID below.'
+                      : isId
+                        ? 'Pesanan Anda sudah tercatat. Setelah melakukan pembayaran, tekan "Cek Status Pembayaran" untuk memperbarui bukti.'
+                        : 'Your order is saved. Once payment is completed, tap "Check Payment Status" to update your receipt.'}
+                  </p>
+                </div>
+
+                {/* Order ID Copy Bar */}
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-neutral-100 border border-neutral-200">
+                  <div>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500 block">
+                      Order ID
+                    </span>
+                    <span className="font-mono text-sm sm:text-base font-extrabold text-neutral-900 tabular-nums">
+                      {completedBooking.orderId}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyOrderId()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-neutral-300 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 transition cursor-pointer shrink-0"
+                  >
+                    {copiedOrderId ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedOrderId ? (isId ? 'Tersalin' : 'Copied') : isId ? 'Salin' : 'Copy'}</span>
+                  </button>
+                </div>
+
+                {/* Structured Receipt Details */}
+                <dl className="divide-y divide-neutral-100 border border-neutral-200 rounded-2xl px-4 text-xs sm:text-sm">
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">{isId ? 'Status Pembayaran' : 'Payment Status'}</dt>
+                    <dd
+                      className={`font-bold uppercase ${
+                        completedBooking.paymentStatus === 'paid' ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {completedBooking.paymentStatus}
+                    </dd>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">{isId ? 'Tanggal Tour' : 'Tour Date'}</dt>
+                    <dd className="font-semibold font-mono text-neutral-900">{completedBooking.tourDate}</dd>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">{isId ? 'Nama Pemesan' : 'Lead Guest'}</dt>
+                    <dd className="font-semibold text-neutral-900 text-right">{completedBooking.guestName}</dd>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">{isId ? 'Peserta / Armada' : 'Guests / Cars'}</dt>
+                    <dd className="font-semibold text-neutral-900">
+                      {completedBooking.guestCount} {isId ? 'Tamu' : 'Guests'} · {completedBooking.carsCount} {isId ? 'Mobil' : 'Car'}
+                    </dd>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">{isId ? 'Lokasi Jemput' : 'Pickup Location'}</dt>
+                    <dd className="font-medium text-neutral-900 text-right">{completedBooking.pickupLocation || '-'}</dd>
+                  </div>
+                  {completedBooking.addons.length > 0 && (
+                    <div className="py-2.5 flex items-start justify-between gap-3">
+                      <dt className="text-neutral-500">Add-ons</dt>
+                      <dd className="text-right text-neutral-800 space-y-0.5">
+                        {completedBooking.addons.map((a, idx) => (
+                          <div key={idx}>
+                            {a.name} ×{a.quantity} (${a.subtotalUsd})
+                          </div>
+                        ))}
+                      </dd>
+                    </div>
+                  )}
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">
+                      {completedBooking.paymentStatus === 'paid'
+                        ? isId
+                          ? 'Sudah Dibayar'
+                          : 'Paid Now'
+                        : isId
+                          ? 'Tagihan Saat Ini'
+                          : 'Amount Due'}{' '}
+                      ({completedBooking.paymentType === 'dp' ? `DP ${completedBooking.dpPercentage}%` : '100%'})
+                    </dt>
+                    <dd className="font-extrabold font-mono text-neutral-900 tabular-nums">
+                      Rp {Math.round(completedBooking.amountDueIdr).toLocaleString('id-ID')}
+                    </dd>
+                  </div>
+                  <div className="py-2.5 flex items-center justify-between gap-3">
+                    <dt className="text-neutral-500">{isId ? 'Sisa Pelunasan (Hari Tour)' : 'Remaining Balance'}</dt>
+                    <dd className="font-semibold font-mono text-neutral-700 tabular-nums">
+                      Rp {Math.round(completedBooking.remainingBalanceIdr).toLocaleString('id-ID')}
+                    </dd>
+                  </div>
+                </dl>
+
+                {errorMessage && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                    {errorMessage}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Receipt Action Bar */}
+            <div className="p-4 sm:p-5 border-t border-neutral-200 bg-neutral-50 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 shrink-0">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleResetBooking}
+                  className="px-4 py-2.5 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
+                >
+                  {isId ? 'Booking Baru' : 'New Booking'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2.5 rounded-xl border border-neutral-300 bg-white text-xs font-semibold text-neutral-700 hover:bg-neutral-100 transition cursor-pointer"
+                >
+                  {isId ? 'Tutup' : 'Close'}
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {completedBooking.paymentStatus !== 'paid' && (
+                  <button
+                    type="button"
+                    disabled={isCheckingStatus}
+                    onClick={() => void handleCheckReceiptStatus()}
+                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isCheckingStatus ? 'animate-spin' : ''}`} />
+                    <span>{isId ? 'Cek Status' : 'Check Status'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleReceiptWhatsApp}
+                  className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer shadow-sm"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>{isId ? 'Kirim Bukti ke WhatsApp' : 'Send Receipt via WhatsApp'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* MODAL MAIN CONTENT (Form & Calendar) - Takes 100% space on mobile */}
         <div className="flex-1 flex flex-col h-full bg-white overflow-hidden min-h-0">
           {/* Top Bar with Title & Close Button */}
@@ -765,8 +1078,12 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
             )}
           </div>
 
-          {/* Bottom Action Footer (Responsive with Price Summary & Visible Alerts) */}
-          <div className="p-3.5 sm:p-5 border-t border-neutral-200 bg-neutral-50 shrink-0 space-y-2.5">
+          {/* Bottom Action Footer (Alerts on all screens; action buttons mobile-only to avoid duplicates on desktop) */}
+          <div
+            className={`p-3.5 sm:p-5 border-t border-neutral-200 bg-neutral-50 shrink-0 space-y-2.5 ${
+              !errorMessage && !bookingFeedback ? 'md:hidden' : ''
+            }`}
+          >
             {errorMessage && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
                 {errorMessage}
@@ -795,12 +1112,12 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('details')}
-                className="w-full bg-amber-500 hover:bg-amber-400 active:scale-98 text-neutral-950 font-bold py-3.5 px-5 rounded-2xl text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                className="md:hidden w-full bg-amber-500 hover:bg-amber-400 active:scale-98 text-neutral-950 font-bold py-3.5 px-5 rounded-2xl text-xs sm:text-sm transition flex items-center justify-center gap-2 cursor-pointer shadow-md"
               >
                 <span>{isId ? 'Lanjut: Data Peserta & Kontak ⟶' : 'Continue to Guest Details ⟶'}</span>
               </button>
             ) : (
-              <div className="flex items-center gap-2">
+              <div className="flex md:hidden items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setActiveTab('date')}
@@ -930,6 +1247,8 @@ export const BookingCalendarModal: React.FC<BookingCalendarModalProps> = ({
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
     </div>
   );
